@@ -11,7 +11,7 @@ output_dir="output"
 
 clean() {
     echo -e "${BOLD}${BRIGHT_WHITE}Cleaning build and bin directories...${RESET}"
-    rm -rf ${BUILD_DIR} ${BIN_DIR} ${output_dir}
+    rm -rf "${BUILD_DIR}" "${BIN_DIR}" "${output_dir}"
 }
 
 

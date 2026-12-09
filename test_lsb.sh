@@ -33,7 +33,9 @@ decode_image_imagesecret="decoded_image.png"
 
 
 echo "identify input background image"
-identify -verbose $input_dir/$input_main
+if command -v identify >/dev/null 2>&1; then
+    identify -verbose $input_dir/$input_main
+fi
 
 #rm -f $workdir/$lsb_dir/$output_image_textsecret
 mkdir -p "$output_dir/$lsb_dir"
@@ -51,6 +53,32 @@ echo ""
 $workdir/$bin -mode text -method lsb -i $output_dir/$lsb_dir/$output_image_textsecret -o $output_dir/$lsb_dir/$decode_text_textfile -d
 echo ""
 echo ""
+
+
+status=0
+
+check_decoded() {
+    if printf '%s' "$input_text" | cmp -s - "$1"; then
+        echo "OK: $2"
+    else
+        echo "FAIL: $2"
+        status=1
+    fi
+}
+
+check_decoded "$output_dir/$lsb_dir/$decode_text_textfile" "lsb roundtrip"
+
+for method in random-lsb adaptive-lsb legacy-null legacy-startend; do
+    key=()
+    if [ "$method" = "random-lsb" ]; then
+        key=(-k "test passphrase")
+    fi
+    $workdir/$bin -mode text -method $method "${key[@]}" -i $input_dir/$input_main -t "$input_text" -o $output_dir/$lsb_dir/$method.png
+    $workdir/$bin -mode text -method $method "${key[@]}" -i $output_dir/$lsb_dir/$method.png -o $output_dir/$lsb_dir/$method.txt -d
+    check_decoded "$output_dir/$lsb_dir/$method.txt" "$method roundtrip"
+done
+
+exit $status
 
 
 # for testing ignore

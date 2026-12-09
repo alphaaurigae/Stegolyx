@@ -1,140 +1,110 @@
-#ifndef TEXT_LSB_H
-#define TEXT_LSB_H
+#ifndef TEXT_LSB_START_END_H
+#define TEXT_LSB_START_END_H
 
-#include <opencv2/opencv.hpp>
-#include <iostream>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
-#include <bitset>
-#include <cassert>
-#include <unordered_map>
+
+#include <opencv2/core.hpp>
+
+#include "core/BitIo.h"
+#include "core/Carrier.h"
 #include "obv.h"
 
-using namespace cv;
-using namespace std;
+namespace legacy::start_end {
 
-inline int extractBitAndUpdate(int &bitIndex, const Mat &image, unsigned char &currentChar, int imageWidth, int imageHeight, int channels) {
-    if (bitIndex >= imageWidth * imageHeight * channels) {
-        throw runtime_error("Text length decoding error.");
-    }
+inline constexpr std::array<std::uint8_t, 2> startMarker{0x20, 0x2E};
+inline constexpr std::array<std::uint8_t, 2> endMarker{0xC2, 0xAD};
+inline constexpr std::size_t lengthBytes = 4;
 
-    int y = bitIndex / (imageWidth * channels);
-    int x = (bitIndex % (imageWidth * channels)) / channels;
-    int channel = bitIndex % channels;
+class BitReader {
+public:
+    explicit BitReader(const slx::ConstCarrier &carrier) noexcept : carrier_{&carrier} {}
 
-    int bit;
-    if (channels == 1) {
-        bit = (image.at<uchar>(y, x) & 1);
-    } else if (channels == 3) {
-        bit = (image.at<Vec3b>(y, x)[channel] & 1);
-    } else if (channels == 4) {
-        bit = (image.at<Vec4b>(y, x)[channel] & 1);
-    } else {
-        throw runtime_error("Unsupported channel configuration.");
-    }
+    [[nodiscard]] std::size_t remainingBytes() const noexcept { return (carrier_->samples() - bitIndex_) / 8U; }
 
-    currentChar |= (bit << (7 - (bitIndex % 8)));
-    bitIndex++;
-    return bit;
-}
-
-inline void extractBits(int &bitIndex, const Mat &image, unsigned char &currentChar, int imageWidth, int imageHeight, int channels) {
-    for (int bitPos = 7; bitPos >= 0; --bitPos) {
-        extractBitAndUpdate(bitIndex, image, currentChar, imageWidth, imageHeight, channels);
-    }
-}
-
-inline void embedBit(Mat &image, int &bitIndex, int channels, uint8_t byte) {
-    for (int bitPos = 7; bitPos >= 0; --bitPos) {
-        int bit = (byte >> bitPos) & 1;
-        int y = bitIndex / (image.cols * channels);
-        int x = (bitIndex % (image.cols * channels)) / channels;
-        int channel = bitIndex % channels;
-        if (channels == 1) {
-            image.at<uchar>(y, x) = (image.at<uchar>(y, x) & 0xFE) | bit;
-        } else if (channels == 3) {
-            image.at<Vec3b>(y, x)[channel] = (image.at<Vec3b>(y, x)[channel] & 0xFE) | bit;
-        } else if (channels == 4) {
-            image.at<Vec4b>(y, x)[channel] = (image.at<Vec4b>(y, x)[channel] & 0xFE) | bit;
+    [[nodiscard]] slx::Result<std::uint8_t> readByte() {
+        if (remainingBytes() == 0) return slx::fail(slx::Errc::Format, "Text length decoding error.");
+        std::uint8_t currentChar = 0;
+        for (std::size_t i = 0; i < 8U; ++i, ++bitIndex_) {
+            currentChar = static_cast<std::uint8_t>((static_cast<std::uint32_t>(currentChar) << 1U) | carrier_->low(bitIndex_, 1));
         }
-        bitIndex++;
-    }
-}
-
-inline void embedTextLSB(Mat &image, const string &text) {
-    int channels = image.channels();
-    int bitIndex = 0;
-    int imageWidth = image.cols;
-    int imageHeight = image.rows;
-
-    string startMarker = "\x20\x2E";
-    string endMarker = "\xC2\xAD";
-
-    string obfuscatedText = obfuscateText(text);
-    uint32_t obfuscatedTextSize = obfuscatedText.size();
-
-    if (static_cast<size_t>((startMarker.size() + 4 + obfuscatedTextSize + endMarker.size()) * 8) > static_cast<size_t>(imageWidth * imageHeight * channels)) {
-        throw runtime_error("Insufficient image capacity for embedding text.");
+        return currentChar;
     }
 
-    for (char character : startMarker) {
-        embedBit(image, bitIndex, channels, character);
+private:
+    const slx::ConstCarrier *carrier_;
+    std::size_t bitIndex_{0};
+};
+
+inline slx::Result<void> embedTextLSB(cv::Mat &image, const std::string &text) {
+    auto carrier = slx::wrap_carrier(image, slx::ChannelOrder::Native);
+    if (!carrier) return std::unexpected{std::move(carrier.error())};
+
+    const std::string obfuscatedText = legacy::obfuscateText(text);
+    if (obfuscatedText.size() > std::numeric_limits<std::uint32_t>::max()) {
+        return slx::fail(slx::Errc::Capacity, "Insufficient image capacity for embedding text.");
+    }
+    const auto obfuscatedTextSize = static_cast<std::uint32_t>(obfuscatedText.size());
+    const std::size_t frameBytes = startMarker.size() + lengthBytes + obfuscatedText.size() + endMarker.size();
+    if (frameBytes > carrier->samples() / 8U) {
+        return slx::fail(slx::Errc::Capacity, "Insufficient image capacity for embedding text.");
     }
 
+    slx::Bytes frame;
+    frame.reserve(frameBytes);
+    frame.insert(frame.end(), startMarker.begin(), startMarker.end());
     for (int i = 3; i >= 0; --i) {
-        char lengthByte = (obfuscatedTextSize >> (i * 8)) & 0xFF;
-        embedBit(image, bitIndex, channels, lengthByte);
+        frame.push_back(static_cast<std::uint8_t>((obfuscatedTextSize >> (static_cast<unsigned>(i) * 8U)) & 0xFFU));
     }
+    frame.insert(frame.end(), obfuscatedText.begin(), obfuscatedText.end());
+    frame.insert(frame.end(), endMarker.begin(), endMarker.end());
 
-    for (char character : obfuscatedText) {
-        embedBit(image, bitIndex, channels, character);
-    }
-
-    for (char character : endMarker) {
-        embedBit(image, bitIndex, channels, character);
-    }
+    slx::write_bits(*carrier, frame, 1, [](std::size_t group) noexcept { return group; });
+    return {};
 }
 
-inline string extractTextLSB(const Mat &image) {
-    int channels = image.channels();
-    int imageWidth = image.cols;
-    int imageHeight = image.rows;
-    string decodedText;
-    unsigned char currentChar = 0;
-    int bitIndex = 0;
+inline slx::Result<std::string> extractTextLSB(const cv::Mat &image) {
+    auto carrier = slx::wrap_carrier(image, slx::ChannelOrder::Native);
+    if (!carrier) return std::unexpected{std::move(carrier.error())};
+    BitReader reader{*carrier};
 
-    string startMarker = "\x20\x2E";
-    string endMarker = "\xC2\xAD";
-
-    for (char markerChar : startMarker) {
-        currentChar = 0;
-        extractBits(bitIndex, image, currentChar, imageWidth, imageHeight, channels);
-        if (currentChar != static_cast<unsigned char>(markerChar)) {
-            throw runtime_error("Start marker mismatch.");
-        }
+    for (const std::uint8_t markerChar : startMarker) {
+        const auto currentChar = reader.readByte();
+        if (!currentChar) return std::unexpected{std::move(currentChar.error())};
+        if (*currentChar != markerChar) return slx::fail(slx::Errc::Format, "Start marker mismatch.");
     }
 
-    uint32_t textLength = 0;
-    for (int i = 3; i >= 0; --i) {
-        currentChar = 0;
-        extractBits(bitIndex, image, currentChar, imageWidth, imageHeight, channels);
-        textLength |= (currentChar << (i * 8));
+    std::uint32_t textLength = 0;
+    for (std::size_t i = 0; i < lengthBytes; ++i) {
+        const auto currentChar = reader.readByte();
+        if (!currentChar) return std::unexpected{std::move(currentChar.error())};
+        textLength = (textLength << 8U) | *currentChar;
     }
 
-    for (uint32_t i = 0; i < textLength; ++i) {
-        currentChar = 0;
-        extractBits(bitIndex, image, currentChar, imageWidth, imageHeight, channels);
-        decodedText.push_back(currentChar);
+    if (textLength > reader.remainingBytes() || reader.remainingBytes() - textLength < endMarker.size()) {
+        return slx::fail(slx::Errc::Format, "Text length decoding error.");
     }
 
-    for (char markerChar : endMarker) {
-        currentChar = 0;
-        extractBits(bitIndex, image, currentChar, imageWidth, imageHeight, channels);
-        if (currentChar != static_cast<unsigned char>(markerChar)) {
-            throw runtime_error("End marker mismatch.");
-        }
+    std::string decodedText;
+    decodedText.reserve(textLength);
+    for (std::uint32_t i = 0; i < textLength; ++i) {
+        const auto currentChar = reader.readByte();
+        if (!currentChar) return std::unexpected{std::move(currentChar.error())};
+        decodedText.push_back(static_cast<char>(*currentChar));
     }
 
-    return deobfuscateText(decodedText);
+    for (const std::uint8_t markerChar : endMarker) {
+        const auto currentChar = reader.readByte();
+        if (!currentChar) return std::unexpected{std::move(currentChar.error())};
+        if (*currentChar != markerChar) return slx::fail(slx::Errc::Format, "End marker mismatch.");
+    }
+
+    return legacy::deobfuscateText(decodedText);
+}
+
 }
 
 #endif

@@ -1,123 +1,66 @@
 // LSB null byte (works somewhat but buggy appending chars to extracted text randomly.
 
-#ifndef TEXT_LSB_H
-#define TEXT_LSB_H
+#ifndef TEXT_LSB_NULL_H
+#define TEXT_LSB_NULL_H
 
-#include <opencv2/opencv.hpp>
-#include <iostream>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <string>
-#include <bitset>
-#include <cassert>
 
-using namespace cv;
-using namespace std;
+#include <opencv2/core.hpp>
 
-inline void embedTextLSB(Mat &image, const string &text) {
-    int channels = image.channels();
-    int bitIndex = 0;
-    int textSize = text.size();
-    int imageWidth = image.cols;
-    int imageHeight = image.rows;
+#include "core/BitIo.h"
+#include "core/Carrier.h"
 
-    if (textSize * 8 > imageWidth * imageHeight * channels) {
-        throw runtime_error("Text is too large to be embedded");
+namespace legacy::null_term {
+
+constexpr bool isPrintable(unsigned char c) noexcept { return c >= 0x20U && c <= 0x7EU; }
+
+inline slx::Result<void> embedTextLSB(cv::Mat &image, const std::string &text) {
+    if (!std::ranges::all_of(text, [](char c) { return isPrintable(static_cast<unsigned char>(c)); })) {
+        return slx::fail(slx::Errc::Argument, "legacy-null can only carry printable ASCII (0x20-0x7E)");
     }
 
-    for (int i = 0; i < textSize; ++i) {
-        char character = text[i];
-        for (int bitPos = 7; bitPos >= 0; --bitPos) {
-            int bit = (character >> bitPos) & 1;
-            int y = bitIndex / (imageWidth * channels);
-            int x = (bitIndex % (imageWidth * channels)) / channels;
-            int channel = bitIndex % channels;
+    auto carrier = slx::wrap_carrier(image, slx::ChannelOrder::Native);
+    if (!carrier) return std::unexpected{std::move(carrier.error())};
 
-            if (channels == 1) {
-                image.at<uchar>(y, x) = (image.at<uchar>(y, x) & 0xFE) | bit;
-            } else {
-                if (channels == 4) {
-                    image.at<Vec4b>(y, x)[channel] = (image.at<Vec4b>(y, x)[channel] & 0xFE) | bit;
-                } else {
-                    image.at<Vec3b>(y, x)[channel] = (image.at<Vec3b>(y, x)[channel] & 0xFE) | bit;
-                }
-            }
-            bitIndex++;
-        }
+    if (text.size() >= carrier->samples() / 8U) {
+        return slx::fail(slx::Errc::Capacity, "Text is too large to be embedded");
     }
 
+    slx::Bytes framed(text.begin(), text.end());
     // termination character (NULL) eom
-    string termination = "\0";
-    for (size_t i = 0; i < termination.size(); ++i) {
-        char character = termination[i];
-        for (int bitPos = 7; bitPos >= 0; --bitPos) {
-            int bit = (character >> bitPos) & 1;
-            int y = bitIndex / (imageWidth * channels);
-            int x = (bitIndex % (imageWidth * channels)) / channels;
-            int channel = bitIndex % channels;
-
-            if (channels == 1) {
-                image.at<uchar>(y, x) = (image.at<uchar>(y, x) & 0xFE) | bit;
-            } else {
-                if (channels == 4) {
-                    image.at<Vec4b>(y, x)[channel] = (image.at<Vec4b>(y, x)[channel] & 0xFE) | bit;
-                } else {
-                    image.at<Vec3b>(y, x)[channel] = (image.at<Vec3b>(y, x)[channel] & 0xFE) | bit;
-                }
-            }
-            bitIndex++;
-        }
-    }
+    framed.push_back(0);
+    slx::write_bits(*carrier, framed, 1, [](std::size_t group) noexcept { return group; });
+    return {};
 }
 
-inline string extractTextLSB(const Mat& image) {
-    int channels = image.channels();
-    if (channels != 3 && channels != 1 && channels != 4) {
-        throw runtime_error("Unsupported image format");
-    }
+inline slx::Result<std::string> extractTextLSB(const cv::Mat &image) {
+    auto carrier = slx::wrap_carrier(image, slx::ChannelOrder::Native);
+    if (!carrier) return std::unexpected{std::move(carrier.error())};
 
-    int imageWidth = image.cols;
-    int imageHeight = image.rows;
-    string decodedText;
-    char currentChar = 0;
-    int bitIndex = 0;
-    bool stopDecoding = false;
+    std::string decodedText;
+    for (std::size_t sample = 0; sample + 8U <= carrier->samples(); sample += 8U) {
+        unsigned char currentChar = 0;
+        for (std::size_t bit = 0; bit < 8U; ++bit) {
+            currentChar = static_cast<unsigned char>((static_cast<std::uint32_t>(currentChar) << 1U) | carrier->low(sample + bit, 1));
+        }
 
-    for (int y = 0; y < imageHeight && !stopDecoding; ++y) {
-        for (int x = 0; x < imageWidth && !stopDecoding; ++x) {
-            for (int channel = 0; channel < channels && !stopDecoding; ++channel) {
-                int bit = 0;
+        if (currentChar == '\0') {
+            break;
+        }
 
-                if (channels == 4) {
-                    bit = image.at<Vec4b>(y, x)[channel] & 1;
-                } else if (channels == 3) {
-                    bit = image.at<Vec3b>(y, x)[channel] & 1;
-                } else if (channels == 1) {
-                    bit = image.at<uchar>(y, x) & 1;
-                }
-
-                currentChar |= (bit << (7 - bitIndex));
-                ++bitIndex;
-
-                if (bitIndex == 8) {
-                    if (currentChar == '\0') {
-                        stopDecoding = true;
-                        break;
-                    }
-
-                    if (isprint(currentChar)) {  // Only printable characters
-                        decodedText += currentChar;
-                    } else {
-                        stopDecoding = true;  // Stop if unprintable char
-                        break;
-                    }
-
-                    currentChar = 0;  // Reset for next byte
-                    bitIndex = 0;
-                }
-            }
+        if (isPrintable(currentChar)) {  // Only printable characters
+            decodedText += static_cast<char>(currentChar);
+        } else {
+            break;  // Stop if unprintable char
         }
     }
 
     return decodedText;
+}
+
 }
 
 #endif

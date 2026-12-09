@@ -1,14 +1,22 @@
 #ifndef OBFUSCATION_H
 #define OBFUSCATION_H
 
-#include <unordered_map>
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 
-using std::string;
-using std::unordered_map;
+namespace legacy {
+
+struct ObfuscationEntry {
+    char plain;
+    std::string_view encoded;
+};
 
 // ¯\_(ツ)_/¯
-unordered_map<char, string> obfuscationMap = {
+inline constexpr auto obfuscationMap = std::to_array<ObfuscationEntry>({
     {'A', "\xEF\xBB\xBF"}, {'B', "\xE2\x81\xA7"}, {'C', "\xE2\x81\xAF"}, {'D', "\xE2\x82\x99"},
     {'E', "\xE2\x80\x8F"}, {'F', "\xE2\x81\x97"}, {'G', "\xE2\x81\x86"}, {'H', "\xE2\x80\xAC"},
     {'I', "\xE2\x81\xA3"}, {'J', "\xE2\x80\xAE"}, {'K', "\xE2\x81\x8E"}, {'L', "\xE2\x80\xB0"},
@@ -42,18 +50,45 @@ unordered_map<char, string> obfuscationMap = {
 buggy symbols
  ,{'§', "\xE2\x80\xB7"},{'’', "\xE2\x80\x93"},{'¸', "\xE2\x80\x94"},{'°', "\xE2\x80\x83"}, {'¹', "\xC2\xAD"}, {'²', "\xD9\x9C"}
 */
-
-};
+});
 
 // \xF0\xA0\x80\x80 Tag Space (U+E0000
 
+constexpr std::uint32_t packObfuscated(std::string_view sequence) noexcept {
+    return (static_cast<std::uint32_t>(static_cast<std::uint8_t>(sequence[0])) << 16U) |
+           (static_cast<std::uint32_t>(static_cast<std::uint8_t>(sequence[1])) << 8U) |
+           static_cast<std::uint32_t>(static_cast<std::uint8_t>(sequence[2]));
+}
 
-inline string obfuscateText(const string &text) {
-    string obfuscatedText;
-    for (char c : text) {
-        auto it = obfuscationMap.find(c);
-        if (it != obfuscationMap.end()) {
-            obfuscatedText += it->second;
+inline constexpr auto forwardMap = [] {
+    std::array<std::string_view, 256> table{};
+    for (const ObfuscationEntry &entry : obfuscationMap) {
+        table[static_cast<std::uint8_t>(entry.plain)] = entry.encoded;
+    }
+    return table;
+}();
+
+inline constexpr auto reverseMap = [] {
+    std::array<std::pair<std::uint32_t, char>, obfuscationMap.size()> table{};
+    for (std::size_t i = 0; i < obfuscationMap.size(); ++i) {
+        table[i] = {packObfuscated(obfuscationMap[i].encoded), obfuscationMap[i].plain};
+    }
+    std::ranges::sort(table);
+    return table;
+}();
+
+static_assert(std::ranges::all_of(obfuscationMap, [](const ObfuscationEntry &entry) { return entry.encoded.size() == 3; }),
+              "every obfuscation sequence must be exactly three bytes");
+static_assert(std::ranges::adjacent_find(reverseMap, [](const auto &a, const auto &b) { return a.first == b.first; }) == reverseMap.end(),
+              "obfuscation sequences must be unique");
+
+inline std::string obfuscateText(std::string_view text) {
+    std::string obfuscatedText;
+    obfuscatedText.reserve(text.size() * 3);
+    for (const char c : text) {
+        const std::string_view encoded = forwardMap[static_cast<std::uint8_t>(c)];
+        if (!encoded.empty()) {
+            obfuscatedText += encoded;
         } else {
             obfuscatedText += c;
         }
@@ -61,45 +96,26 @@ inline string obfuscateText(const string &text) {
     return obfuscatedText;
 }
 
-inline string deobfuscateText(const string &obfuscatedText) {
-    string deobfuscatedText;
-    string currentInvisible;
-    for (char c : obfuscatedText) {
-        currentInvisible += c;
-        for (const auto &entry : obfuscationMap) {
-            if (entry.second == currentInvisible) {
-                deobfuscatedText += entry.first;
-                currentInvisible.clear();
-                break;
+inline std::string deobfuscateText(std::string_view obfuscatedText) {
+    std::string deobfuscatedText;
+    deobfuscatedText.reserve(obfuscatedText.size() / 3 + 1);
+    std::size_t i = 0;
+    while (i < obfuscatedText.size()) {
+        if (obfuscatedText.size() - i >= 3) {
+            const std::uint32_t key = packObfuscated(obfuscatedText.substr(i, 3));
+            const auto it = std::ranges::lower_bound(reverseMap, key, {}, &std::pair<std::uint32_t, char>::first);
+            if (it != reverseMap.end() && it->first == key) {
+                deobfuscatedText += it->second;
+                i += 3;
+                continue;
             }
         }
-        if (currentInvisible.empty()) {
-            continue;
-        }
+        deobfuscatedText += obfuscatedText[i];
+        ++i;
     }
     return deobfuscatedText;
 }
 
-inline string deobfuscateText(const string &obfuscatedText) {
-    string deobfuscatedText;
-    string currentInvisible;
-    size_t i = 0;
-
-    while (i < obfuscatedText.size()) {
-        currentInvisible.clear();
-        for (const auto &entry : obfuscationMap) {
-            currentInvisible += obfuscatedText[i++];
-            if (entry.second == currentInvisible) {
-                deobfuscatedText += entry.first;
-                break;
-            }
-        }
-        if (currentInvisible.empty()) {
-            throw runtime_error("Deobfuscation error: no matching sequence found.");
-        }
-    }
-
-    return deobfuscatedText;
 }
 
 #endif

@@ -12,68 +12,62 @@ set(BIN1 "stegolyx")
 # [add executeables here] main name definition
 
 
-project(${PROJECT_NAME} VERSION ${PROJECT_VERSION} LANGUAGES CXX)
-
-
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
-
-
 # Compiler choice ---------------------------------------------------------------------------------------------------------------------------
 option(USE_CLANG "Clang as compiler instead of g++" ON)
 
-if(USE_CLANG)
-    find_program(CXX_COMPILER NAMES clang++-14 clang++-15 clang++-16 clang++-17 clang++-18 PATHS /usr/bin /usr/local/bin)
+if(NOT CMAKE_CXX_COMPILER)
+    if(USE_CLANG)
+       find_program(CXX_COMPILER NAMES clang++-21 clang++-20 clang++-19 clang++ PATHS /usr/bin /usr/local/bin /usr/lib/llvm-21/bin /usr/lib/llvm-20/bin /usr/lib/llvm-19/bin)
+
+    else()
+        find_program(CXX_COMPILER NAMES g++-15 g++-14 g++-13 PATHS /usr/bin /usr/local/bin)
+    endif()
 else()
-    find_program(CXX_COMPILER NAMES g++-11 g++-12 g++-13 g++-14 PATHS /usr/bin /usr/local/bin)
+    set(CXX_COMPILER ${CMAKE_CXX_COMPILER})
 endif()
 
 
 if(NOT CXX_COMPILER)
-    message(FATAL_ERROR "Compiler not found! Please install Clang > 14 or GCC > 11.0 or higher.")
+    message(FATAL_ERROR "Compiler not found! Please install Clang >= 19 (apt install clang-19+) or GCC >= 13 (configure with -DUSE_CLANG=OFF).")
 endif()
 
 
 execute_process(
     COMMAND ${CXX_COMPILER} --version
     OUTPUT_VARIABLE COMPILER_VERSION_OUTPUT
-    ERROR_QUIET
+    ERROR_VARIABLE COMPILER_VERSION_ERROR
+    RESULT_VARIABLE COMPILER_VERSION_RESULT
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
-
-string(REGEX MATCH "([0-9]+\\.[0-9]+)" COMPILER_VERSION ${COMPILER_VERSION_OUTPUT})
-
-
-if(USE_CLANG)
-    if(COMPILER_VERSION VERSION_LESS "14.0.0")
-        message(FATAL_ERROR "Compiler version Clang >= 14.0.0 is required, found version: ${COMPILER_VERSION}")
-    endif()
-else()
-    if(COMPILER_VERSION VERSION_LESS "11.0.0")
-        message(FATAL_ERROR "Compiler version GCC >= 11.0.0 is required, found version: ${COMPILER_VERSION}")
-    endif()
+if(NOT COMPILER_VERSION_RESULT EQUAL 0)
+    message(FATAL_ERROR "Failed to determine compiler version: ${COMPILER_VERSION_ERROR}")
 endif()
 
-
-execute_process(
-    COMMAND ${CXX_COMPILER} -v
-    OUTPUT_VARIABLE DETECT_COMPILER
-    ERROR_VARIABLE DETECT_COMPILER
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-)
-
-
-if(DETECT_COMPILER MATCHES "clang")
-    set(CMAKE_CXX_COMPILER_ID "Clang")
-elseif(DETECT_COMPILER MATCHES "gcc")
-    set(CMAKE_CXX_COMPILER_ID "GNU")
+if(COMPILER_VERSION_OUTPUT MATCHES "[Cc]lang")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" COMPILER_VERSION "${COMPILER_VERSION_OUTPUT}")
+    if(COMPILER_VERSION VERSION_LESS "19.0.0")
+        message(FATAL_ERROR "Compiler version Clang >= 19.0.0 is required (std::expected with libstdc++), found version: ${COMPILER_VERSION}")
+    endif()
+elseif(COMPILER_VERSION_OUTPUT MATCHES "GCC|gcc")
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" COMPILER_VERSION "${COMPILER_VERSION_OUTPUT}")
+    if(COMPILER_VERSION VERSION_LESS "13.0.0")
+        message(FATAL_ERROR "Compiler version GCC >= 13.0.0 is required, found version: ${COMPILER_VERSION}")
+    endif()
 else()
-    message(FATAL_ERROR "Unknown compiler detected in: ${DETECT_COMPILER}")
+    message(FATAL_ERROR "Unsupported compiler: ${COMPILER_VERSION_OUTPUT}")
 endif()
-
 
 set(CMAKE_CXX_COMPILER ${CXX_COMPILER})
+
+
+project(${PROJECT_NAME} VERSION ${PROJECT_VERSION} LANGUAGES CXX)
+
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 
 # Compiler flags main -----------------------------------------------------------------------------------------------------------------------
@@ -171,6 +165,52 @@ if(ENABLE_SANITIZERS)
 endif()
 
 
+option(ENABLE_EXTRA_WARNINGS "Enable extended warning flags" ON)
+if(ENABLE_EXTRA_WARNINGS)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wshadow -Wconversion -Wsign-conversion -Wold-style-cast -Wnull-dereference -Wdouble-promotion -Wformat=2 -Wcast-align -Wnon-virtual-dtor -Woverloaded-virtual")
+endif()
+
+
+option(ENABLE_HARDENING "Enable security hardening flags (stack protector, CET, relro/now, fortify, libstdc++ assertions)" ON)
+if(ENABLE_HARDENING)
+    set(HARDENING_FLAGS "-fstack-protector-strong -fstack-clash-protection -D_GLIBCXX_ASSERTIONS")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i[3-6]86")
+        set(HARDENING_FLAGS "${HARDENING_FLAGS} -fcf-protection=full")
+    endif()
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(HARDENING_FLAGS "${HARDENING_FLAGS} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3")
+    endif()
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${HARDENING_FLAGS}")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack")
+endif()
+
+
+option(ENABLE_LTO "Enable link time optimisation (not for Debug)" OFF)
+if(ENABLE_LTO AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_MESSAGE LANGUAGES CXX)
+    if(IPO_SUPPORTED)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    else()
+        message(WARNING "LTO requested but not supported: ${IPO_MESSAGE}")
+    endif()
+endif()
+
+
+option(ENABLE_CLANG_TIDY "Run clang-tidy on project sources during the build" OFF)
+if(ENABLE_CLANG_TIDY)
+    find_program(CLANG_TIDY_EXE NAMES clang-tidy-20 clang-tidy-19 clang-tidy)
+    if(CLANG_TIDY_EXE)
+        set(CMAKE_CXX_CLANG_TIDY ${CLANG_TIDY_EXE})
+    else()
+        message(WARNING "ENABLE_CLANG_TIDY requested but clang-tidy was not found")
+    endif()
+endif()
+
+
+option(BUILD_TESTS "Build and register the test suite" ON)
+
+
 option(ENABLE_COMPILE_COMMANDS "Enable generation of compile_commands.json" ON)
 if(ENABLE_COMPILE_COMMANDS)
     set(CMAKE_EXPORT_COMPILE_COMMANDS YES CACHE BOOL "Export compile commands" FORCE)
@@ -199,7 +239,7 @@ endif()
 
 # Directories -------------------------------------------------------------------------------------------------------------------------------
 set(SRC_DIR ${CMAKE_SOURCE_DIR}/src)
-set(BUILD_DIR ${CMAKE_BINARY_DIR}/build)
+set(BUILD_DIR ${CMAKE_BINARY_DIR})
 set(BIN_DIR ${CMAKE_SOURCE_DIR}/bin)
 
 
@@ -207,11 +247,13 @@ include_directories(
 #    /usr/include
     ${SRC_DIR}
     ${SRC_DIR}/shared
-    ${SRC_DIR}/${BIN}
+    ${SRC_DIR}/${BIN1}
 )
 
 
 file(GLOB_RECURSE SRCS ${SRC_DIR}/*.cpp)  # depth 1
+file(GLOB_RECURSE SHARED_SRCS CONFIGURE_DEPENDS ${SRC_DIR}/shared/*.cpp)
+file(GLOB BIN1_SRCS CONFIGURE_DEPENDS ${SRC_DIR}/${BIN1}/*.cpp)
 # file(GLOB_RECURSE SRCS ${SRC_DIR}/**/*.cpp)  # depth 1+
 
 
@@ -226,7 +268,9 @@ file(GLOB_RECURSE SRCS ${SRC_DIR}/*.cpp)  # depth 1
 
 # find_package(OpenCV REQUIRED VERSION 4.5.0 EXACT)
 # find_package(OpenCV REQUIRED VERSION 3.4.0 EXACT 4.5.0)
-find_package(OpenCV REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 
 
 # global
@@ -235,13 +279,8 @@ set(LIBS_MAIN
 
 # per bin
 set(LIBS_${BIN1}
-z
-ssl
-crypto
 ${OpenCV_LIBS}  # too much to sort this out, lets include all for now. see debug bottom.
-boost_system
-boost_thread
-boost_filesystem
+PkgConfig::SODIUM
 )
 
 
@@ -258,7 +297,7 @@ function(add_feature_executable FEATURE FEATURE_SOURCES)
 
         # Conditionally link feature-specific libraries
         if(${FEATURE} STREQUAL ${BIN1})
-            target_link_libraries(${FEATURE} PRIVATE ${LIBS_${BIN1}})
+            target_link_libraries(${FEATURE} PRIVATE ${BIN1}_shared ${LIBS_${BIN1}})
         endif()
         # [add executeables here]
 
@@ -267,12 +306,37 @@ function(add_feature_executable FEATURE FEATURE_SOURCES)
 endfunction()
 
 
-add_feature_executable(${BIN1} ${SRC_DIR}/${BIN1}/main.cpp)
+add_library(${BIN1}_shared STATIC ${SHARED_SRCS})
+target_link_libraries(${BIN1}_shared PUBLIC ${LIBS_MAIN} ${LIBS_${BIN1}})
+
+
+add_feature_executable(${BIN1} "${BIN1_SRCS}")
 # [add executeables here]
 
 
-file(MAKE_DIRECTORY ${BUILD_DIR})
 file(MAKE_DIRECTORY ${BIN_DIR})
+# Tests -------------------------------------------------------------------------------------------------------------------------------------
+if(BUILD_TESTS)
+    enable_testing()
+    find_program(LLVM_SYMBOLIZER NAMES llvm-symbolizer-20 llvm-symbolizer-19 llvm-symbolizer PATHS /usr/lib/llvm-20/bin /usr/lib/llvm-19/bin /usr/bin)
+    set(TEST_ENVIRONMENT "ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:abort_on_error=0" "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1")
+    if(LLVM_SYMBOLIZER)
+        list(APPEND TEST_ENVIRONMENT "ASAN_SYMBOLIZER_PATH=${LLVM_SYMBOLIZER}" "UBSAN_SYMBOLIZER_PATH=${LLVM_SYMBOLIZER}")
+    endif()
+    foreach(TEST_NAME core roundtrip legacy)
+        add_executable(test_${TEST_NAME} ${CMAKE_SOURCE_DIR}/tests/test_${TEST_NAME}.cpp)
+        target_link_libraries(test_${TEST_NAME} PRIVATE ${BIN1}_shared ${LIBS_${BIN1}})
+        set_target_properties(test_${TEST_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${BIN_DIR}/tests)
+        add_test(NAME ${TEST_NAME} COMMAND test_${TEST_NAME})
+        set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT}")
+    endforeach()
+    if(BUILD_${BIN1})
+        add_test(NAME cli COMMAND bash ${CMAKE_SOURCE_DIR}/tests/test_cli.sh $<TARGET_FILE:${BIN1}>)
+        set_tests_properties(cli PROPERTIES ENVIRONMENT "${TEST_ENVIRONMENT}")
+    endif()
+endif()
+
+
 # Clean -------------------------------------------------------------------------------------------------------------------------------------
 add_custom_target(my_clean
     COMMAND rm -rf ${BUILD_DIR} ${BIN_DIR}
@@ -316,6 +380,7 @@ message(STATUS "Enable sanitizer compile flags for runtime debugging: ${ENABLE_S
 message(STATUS "Warnings as Errors: ${ENABLE_WARNINGS_AS_ERRORS}")
 message(STATUS "Verbose Makefiles: ${ENABLE_VERBOSE_MAKEFILES}")
 message(STATUS "Compile Commands Export: ${ENABLE_COMPILE_COMMANDS}")
+message(STATUS "Extra warnings: ${ENABLE_EXTRA_WARNINGS}  Hardening: ${ENABLE_HARDENING}  LTO: ${ENABLE_LTO}  clang-tidy: ${ENABLE_CLANG_TIDY}  Tests: ${BUILD_TESTS}")
 message(STATUS "------------------------------------------------------------")
 message(STATUS "Build ${BIN1}: ${BUILD_${BIN1}}")
 # [add executeables here]
@@ -323,6 +388,7 @@ message(STATUS "------------------------------------------------------------")
 message(STATUS "Found OpenCV version: ${OpenCV_VERSION}")
 message(STATUS "OpenCV_LIBS: ${OpenCV_LIBS}")
 message(STATUS "OpenCV_INCLUDE_DIRS: ${OpenCV_INCLUDE_DIRS}")
+message(STATUS "Found libsodium version: ${SODIUM_VERSION}")
 message(STATUS "------------------------------------------------------------")
 
 
