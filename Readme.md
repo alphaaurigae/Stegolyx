@@ -1,6 +1,6 @@
 # Stegolyx
 
-Experimental image steganography toolkit (spatial domain, LSB).
+Experimental image steganography toolkit for spatial-domain image steganography using least-significant-bit (LSB) embedding.
 
 ## Dependencies
 
@@ -15,56 +15,52 @@ CMAKE_EXTRA_ARGS="-DUSE_CLANG=OFF" ./build_cmake.sh
 ./clean_cmake.sh
 ```
 
+`build_cmake.sh` configures and builds the project, runs CTest, and then runs `test_lsb.sh` as an additional command-line smoke test.
+
 ## Usage
 
-```cpp
-cli.cpp
-    "Usage:\n"
-    "  [ENCRYPT]"
-    "  stegolyx -mode text|image|binary|multi -method <method> -i <cover> -o <out.png> [entries] [options]\n"
-    "  [DECRYPT]"
-    "  stegolyx -d -i <stego> [-o <file|dir>] [-method <method>] [-k <passphrase>]\n"
-    "  stegolyx -mode info -i <image>\n"
-    "  stegolyx -mode analyze -i <stego> [-ref <cover>]\n"
-    "\n"
-    "Methods:\n"
-    "  lsb (default)    sequential LSB, binary container\n"
-    "  random-lsb       keyed pseudo-random LSB positions (needs -k / -kf)\n"
-    "  adaptive-lsb     LSB only in textured regions\n"
-    "  legacy-null      old null-terminated printable ASCII text\n"
-    "  legacy-startend  old start/end marker text with obfuscation table\n"
-    "  legacy-image     old image-in-image 1-bit placeholder\n"
-    "\n"
-    "Entries (repeatable, order preserved):\n"
-    "  -t <text>        text entry\n"
-    "  -tf <file>       text entry from file\n"
-    "  -fg <image>      image entry (original encoded file bytes are kept)\n"
-    "  -f <file>        binary entry\n"
-    "\n"
-    "Options:\n"
-    "  -bits <1..4>     LSB planes per sample (default 1)\n"
-    "  -k <pass>        passphrase (enables authenticated encryption)\n"
-    "  -kf <file>       read passphrase from file (STEGOLYX_PASSPHRASE env is also honoured)\n"
-    "  -kdf <level>     interactive (default) | moderate | sensitive\n"
-    "  -ref <image>     cover image for -mode analyze\n"
-    "  -force           overwrite existing files when extracting into a directory\n"
-    "  -noverify        skip the read-back verification after embedding\n"
-    "  -v               verbose report\n"
-    "  -h, -help        this help\n";
-
+```text
+stegolyx -mode text|image|binary|multi -method <method> -i <cover> -o <out.png> [entries] [options]
+stegolyx -d -i <stego> [-o <file|dir>] [-method <method>] [-k <passphrase>]
+stegolyx -mode info -i <image>
+stegolyx -mode analyze -i <stego> [-ref <cover>]
 ```
 
+### Methods
+
+| Method | Description |
+|---|---|
+| `lsb` | Sequential LSB placement using the SLX1 binary container (default). |
+| `random-lsb` | Keyed pseudo-random LSB placement; requires `-k` or `-kf`. |
+| `adaptive-lsb` | LSB placement restricted to sufficiently textured samples. |
+| `legacy-null` | Legacy null-terminated printable-ASCII text format. |
+| `legacy-startend` | Legacy start/end framed text format using the Unicode obfuscation table. |
+| `legacy-image` | Legacy one-bit image-in-image format. |
+
+Entries can be supplied repeatedly and retain their order: `-t <text>`, `-tf <file>`, `-fg <image>`, and `-f <file>`. Image entries retain their original encoded file bytes.
+
+Options include `-bits <1..4>`, `-k <passphrase>`, `-kf <file>`, `-kdf <interactive|moderate|sensitive>`, `-ref <image>`, `-force`, `-noverify`, `-v`, and `-h`.
+
 Output formats must be lossless (`png`, `bmp`, `tiff`). Lossy formats (`jpg`, `webp`) are refused. Written payloads are read back and verified by default; `-noverify` disables verification.
+
+## Text and Unicode
+
+The SLX1 container stores text entry data as bytes. The `lsb`, `adaptive-lsb`, and `random-lsb` algorithms preserve those bytes without transliteration, Unicode normalization, or use of the obfuscation table. UTF-8 text—including multilingual text, punctuation, and control whitespace—is supported and preserved byte-for-byte.
+
+`src/shared/obv.h` defines a 192-entry mapping keyed by Unicode code point (`char32_t`). It is used by the retained `legacy-startend` path, not by the current SLX1 container algorithms. The mapping covers printable ASCII, tab, line feed, carriage return, and selected currency, typographical, and mathematical symbols. Unmapped Unicode code points pass through unchanged; this includes many letters used in European languages, such as `ä`, `ö`, `ü`, `ß`, and `é`. Encoded values are four-byte UTF-8 sequences in the Unicode tag-block range U+E0020–U+E00DF. Applications may strip or alter default-ignorable characters, so this representation is not guaranteed to survive arbitrary text sanitizers or transports.
+
+The 192-entry mapping replaces the earlier mapping. `legacy-startend` data encoded with an earlier mapping is not backward-compatible with the current table.
 
 ## Tests
 
 ```bash
 ctest --test-dir build --output-on-failure
+./test_lsb.sh
 ```
 
-Runs core unit tests, Unicode obfuscation tests, round-trip tests for all current embedding algorithms, and CLI integration tests.
+CTest registers `core`, `roundtrip`, `obfuscation`, and `cli`. The round-trip tests cover all three current SLX1 embedding algorithms. The obfuscation tests validate mapping uniqueness, UTF-8 validity, mapped round-trips, and preservation of unmapped or malformed input bytes. `test_lsb.sh` is a separate smoke test and still exercises the retained legacy CLI methods.
 
 ## Documentation
 
-- `docs/FORMAT.md` — container format and placement.
-- `docs/ANALYSIS.md` — analysis of original implementation defects.
+- `docs/FORMAT.md` — SLX1 container, placement algorithms, text byte handling, and legacy formats.
+- `docs/ANALYSIS.md` — historical defect analysis and current implementation status.

@@ -4,7 +4,7 @@ All integers are little-endian. Bits are packed MSB first. Samples are numbered 
 
 ## Placement primitives
 
-- `plane group`: `k` stream bits (1 <= k <= 4) are written into the low `k` bits of one sample, first stream bit in the most significant of the `k` bits. The last group is zero padded.
+- `plane group`: `k` stream bits (`1 <= k <= 4`) are written into the low `k` bits of one sample, first stream bit in the most significant of the `k` bits. The last group is zero padded.
 - The **header** always uses `k = 1` and samples `0..319`.
 - The **payload** starts after the header (sample 320 and up) and uses the `k` declared in the header.
 
@@ -14,7 +14,7 @@ All integers are little-endian. Bits are packed MSB first. Samples are numbered 
 | 2 | `random-lsb` | `320 + P(g)`, `P` = keyed permutation of `[0, samples-320)` |
 | 3 | `adaptive-lsb` | the `g`-th sample (in order, after 320) whose complexity is `>= threshold` |
 
-With `k = 1`, unkeyed `lsb` on an RGB(A) image is what zsteg calls `b1,rgb(a),msb,xy` (by construction; verified here with an independent Python decoder, not with zsteg itself).
+With `k = 1`, unkeyed `lsb` on an RGB(A) image is equivalent to `b1,rgb(a),msb,xy` (by construction; verified with an independent Python decoder).
 
 ### Adaptive complexity
 
@@ -30,7 +30,7 @@ Alternating (unbalanced) Feistel network over `b = bit_width(domain-1)` bits spl
 |---|---|---|
 | 0 | 4 | magic `53 4C 58 01` (`SLX`, format version 1) |
 | 4 | 1 | algorithm id |
-| 5 | 1 | planes `k` (1..4) |
+| 5 | 1 | planes `k` (`1..4`) |
 | 6 | 1 | flags: bit 0 = keyed (encrypted) |
 | 7 | 1 | param (adaptive threshold, else 0) |
 | 8 | 8 | stream length in bytes |
@@ -45,7 +45,7 @@ Unkeyed: the container. Keyed: `nonce(24) || XChaCha20-Poly1305-IETF(container) 
 
 ## Container
 
-```
+```text
 u16 entry_count (1..65535)
 entry * entry_count:
   u8  type        1 text, 2 image, 3 binary
@@ -59,12 +59,22 @@ entry * entry_count:
 
 Image entries hold the **original encoded file** (PNG, JPEG, ...) byte for byte, so metadata and any payload nested inside survive. The container must be consumed exactly; trailing bytes are an error.
 
+## Text and Unicode handling
+
+Text entry data is stored as an opaque byte sequence. The current `lsb`, `random-lsb`, and `adaptive-lsb` implementations do not decode, normalize, transliterate, or obfuscate text. They carry the container bytes and extraction returns those bytes unchanged. UTF-8 is the expected representation for human-readable text, but the container does not require the text payload itself to be valid UTF-8.
+
+The Unicode obfuscation table in `src/shared/obv.h` is separate from the SLX1 container and is used by the retained `legacy-startend` method only. It has 192 `char32_t` keys: printable ASCII, tab, line feed, carriage return, and selected currency, typographical, and mathematical symbols. Mapped values are four-byte UTF-8 sequences corresponding to U+E0020–U+E00DF. Unmapped valid Unicode code points and malformed UTF-8 bytes pass through unchanged. The mapped range is default-ignorable, but applications may remove or alter such characters.
+
+The current mapping replaces the earlier 95-entry, three-byte mapping. `legacy-startend` payloads encoded with the earlier mapping are not compatible with the current decoder. The SLX1 container format does not use either mapping version.
+
 ## Capacity
 
-`floor((samples - 320) * k / 8)` stream bytes. Overhead: 2 bytes + 16 bytes and the name per entry, plus 40 bytes when keyed.
+`floor((samples - 320) * k / 8)` stream bytes. Overhead: 2 bytes plus 16 bytes and the name per entry, plus 40 bytes when keyed.
 
-## Legacy formats (frozen, native BGR(A) order, 1 plane, sequential from sample 0)
+## Retained legacy formats
+
+These methods use native BGR(A) order, one plane, and sequential samples starting at sample 0. They are separate from the SLX1 container algorithms.
 
 - `legacy-null`: printable ASCII bytes followed by one `00` byte; the decoder stops at `00`, at any non-printable byte, or at the end of the carrier.
-- `legacy-startend`: `20 2E`, 4-byte **big-endian** length, obfuscated text (table in `src/shared/obv.h`, unmapped bytes pass through), `C2 AD`.
-- `legacy-image`: for each pixel the LSB of B, G, R holds the most significant bit of the (resized) foreground's B, G, R; alpha untouched; no header.
+- `legacy-startend`: `20 2E`, 4-byte **big-endian** length, text processed by the current obfuscation mapping, then `C2 AD`. The mapping is not backward-compatible with the earlier 95-entry table.
+- `legacy-image`: for each pixel the LSB of B, G, R holds the most significant bit of the resized foreground's B, G, R; alpha is untouched; no header.
