@@ -76,5 +76,5 @@ The current mapping replaces the earlier 95-entry, three-byte mapping. `legacy-s
 These methods use native BGR(A) order, one plane, and sequential samples starting at sample 0. They are separate from the SLX1 container algorithms.
 
 - `legacy-null`: printable ASCII bytes followed by one `00` byte; the decoder stops at `00`, at any non-printable byte, or at the end of the carrier.
-- `legacy-startend`: `20 2E`, 4-byte **big-endian** length, text processed by the current obfuscation mapping, then `C2 AD`. The mapping is not backward-compatible with the earlier 95-entry table.
+- `legacy-startend`: `20 2E`, 4-byte **big-endian** length, text processed by the current obfuscation mapping, then `C2 AD`. Input already containing U+E0020–U+E00DF is refused because it cannot be restored. The mapping is not backward-compatible with the earlier 95-entry table.
 - `legacy-image`: for each pixel the LSB of B, G, R holds the most significant bit of the resized foreground's B, G, R; alpha is untouched; no header.

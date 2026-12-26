@@ -44,6 +44,9 @@ inline slx::Result<void> embedTextLSB(cv::Mat &image, const std::string &text) {
     if (!carrier) return std::unexpected{std::move(carrier.error())};
 
     const std::string obfuscatedText = legacy::obfuscateText(text);
+    if (legacy::deobfuscateText(obfuscatedText) != text) {
+        return slx::fail(slx::Errc::Unsupported, "legacy-startend cannot carry Unicode tag characters U+E0020..U+E00DF (e.g. subdivision flag emoji)");
+    }
     if (obfuscatedText.size() > std::numeric_limits<std::uint32_t>::max()) {
         return slx::fail(slx::Errc::Capacity, "Insufficient image capacity for embedding text.");
     }

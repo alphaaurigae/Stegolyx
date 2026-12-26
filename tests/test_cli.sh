@@ -159,6 +159,11 @@ check "stdout write failure in analyze mode" fails bash -c "'$bin' -mode analyze
 : > "$work/empty.bin"
 check_diagnostic "empty image entry reports cleanly" bash -c "'$bin' -mode image -i '$work/cover.ppm' -fg '$work/empty.bin' -o '$work/e.png' 2>&1 | grep -q 'not a decodable image'"
 
+echo "[legacy reversibility]"
+flag=$'\xf0\x9f\x8f\xb4\xf3\xa0\x81\xa7\xf3\xa0\x81\xa2\xf3\xa0\x81\xbf'
+check "legacy-startend refuses text it cannot restore" fails "$bin" -mode text -method legacy-startend -i "$work/cover.ppm" -t "$flag" -noverify -o "$work/flag.png"
+check "nothing written for irreversible text" test ! -e "$work/flag.png"
+
 echo "[analysis]"
 analysis_cover="$repo_root/input/1010maverick.png"
 check_diagnostic "analysis fixture embeds from input/1010maverick.png" "$bin" -mode text -method lsb -i "$analysis_cover" -t "analysis fixture" -o "$work/analysis-stego.png"
