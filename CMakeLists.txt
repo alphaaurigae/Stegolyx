@@ -49,7 +49,7 @@ if(COMPILER_VERSION_OUTPUT MATCHES "[Cc]lang")
     if(COMPILER_VERSION VERSION_LESS "19.0.0")
         message(FATAL_ERROR "Compiler version Clang >= 19.0.0 is required (std::expected with libstdc++), found version: ${COMPILER_VERSION}")
     endif()
-elseif(COMPILER_VERSION_OUTPUT MATCHES "GCC|gcc")
+elseif(COMPILER_VERSION_OUTPUT MATCHES "GCC|gcc|g\\+\\+|Free Software Foundation")
     string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" COMPILER_VERSION "${COMPILER_VERSION_OUTPUT}")
     if(COMPILER_VERSION VERSION_LESS "13.0.0")
         message(FATAL_ERROR "Compiler version GCC >= 13.0.0 is required, found version: ${COMPILER_VERSION}")
@@ -143,7 +143,6 @@ if(ENABLE_SANITIZERS)
             "-fno-sanitize-address-globals-dead-stripping"
             "-fno-sanitize-address-outline-instrumentation"
             "-fno-sanitize-address-poison-custom-array-cookie"
-            "-fno-sanitize-address-use-after-scope"
             "-fno-sanitize-address-use-odr-indicator"
             "-fno-sanitize-cfi-cross-dso"
         )
@@ -151,7 +150,6 @@ if(ENABLE_SANITIZERS)
     elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         list(APPEND SANITIZER_FLAGS
             #"-fsanitize=kernel-address"
-            "-fno-sanitize-address-use-after-scope"
             #"-fsanitize-address-use-odr-indicator"
             "-Wno-maybe-uninitialized"  # as, clang ignoring the warnings.
             "-fsanitize=leak"
@@ -338,10 +336,14 @@ endif()
 
 
 # Clean -------------------------------------------------------------------------------------------------------------------------------------
-add_custom_target(my_clean
-    COMMAND rm -rf ${BUILD_DIR} ${BIN_DIR}
-    COMMENT "Clean build and bin directories"
-)
+cmake_path(IS_PREFIX BUILD_DIR "${CMAKE_SOURCE_DIR}" NORMALIZE BUILD_DIR_HOLDS_SOURCES)
+if(NOT BUILD_DIR_HOLDS_SOURCES)
+    add_custom_target(my_clean
+        COMMAND rm -rf "${BUILD_DIR}" "${BIN_DIR}"
+        COMMENT "Clean build and bin directories"
+        VERBATIM
+    )
+endif()
 
 
 # Print settings info (before build) --------------------------------------------------------------------------------------------------------

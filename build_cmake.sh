@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
 
 BOLD='\033[1m'
 BRIGHT_WHITE='\033[1;37m'
