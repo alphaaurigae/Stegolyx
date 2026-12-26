@@ -313,13 +313,29 @@ void test_files_on_disk(Runner& t) {
         int channels;
         int depth;
     };
-    const std::array<Case, 6> disk_cases{{
+    const std::array<Case, 22> disk_cases{{
         {"gray8 png", "g8.png", 1, CV_8U},
         {"rgb8 png", "c8.png", 3, CV_8U},
         {"rgba8 png", "a8.png", 4, CV_8U},
+        {"gray16 png", "g16.png", 1, CV_16U},
         {"rgb16 png", "c16.png", 3, CV_16U},
+        {"rgba16 png", "a16.png", 4, CV_16U},
+        {"gray8 bmp", "g8.bmp", 1, CV_8U},
         {"rgb8 bmp", "c8.bmp", 3, CV_8U},
+        {"gray8 tiff", "g8.tiff", 1, CV_8U},
         {"rgb8 tiff", "c8.tiff", 3, CV_8U},
+        {"rgba8 tiff", "a8.tiff", 4, CV_8U},
+        {"rgb16 tiff", "c16.tiff", 3, CV_16U},
+        {"rgba16 tiff", "a16.tiff", 4, CV_16U},
+        {"gray16 tif", "g16.tif", 1, CV_16U},
+        {"rgb8 ppm", "c8.ppm", 3, CV_8U},
+        {"rgb16 ppm", "c16.ppm", 3, CV_16U},
+        {"gray8 pgm", "g8.pgm", 1, CV_8U},
+        {"gray16 pgm", "g16.pgm", 1, CV_16U},
+        {"gray8 pnm", "g8.pnm", 1, CV_8U},
+        {"rgb8 pnm", "c8.pnm", 3, CV_8U},
+        {"gray16 pnm", "g16.pnm", 1, CV_16U},
+        {"rgb16 pnm", "c16.pnm", 3, CV_16U},
     }};
     for (const Case& c : disk_cases) {
         const cv::Mat cover = slxtest::make_image(50, 70, c.channels, c.depth, 41);
@@ -345,6 +361,31 @@ void test_files_on_disk(Runner& t) {
         t.expect(!rejected && rejected.error().code == slx::Errc::Unsupported, std::string{"lossy or unknown output rejected: "} + name);
         t.expect(!fs::exists(dir / name), std::string{"nothing written for "} + name);
     }
+    struct Refused {
+        const char* file;
+        int channels;
+        int depth;
+    };
+    for (const Refused& r : std::array<Refused, 6>{{
+             {"deep.bmp", 3, CV_16U},
+             {"alpha.bmp", 4, CV_8U},
+             {"noise.pbm", 1, CV_8U},
+             {"alpha.ppm", 4, CV_8U},
+             {"color.pgm", 3, CV_8U},
+             {"alpha.pnm", 4, CV_16U},
+         }}) {
+        const auto rejected = slx::save_image(dir / r.file, slxtest::make_image(20, 20, r.channels, r.depth, 1));
+        t.expect(!rejected && rejected.error().code == slx::Errc::Unsupported, std::string{"unrepresentable output rejected: "} + r.file);
+        t.expect(!fs::exists(dir / r.file), std::string{"nothing written for "} + r.file);
+    }
+    cv::Mat binary(20, 20, CV_8UC1);
+    for (int y = 0; y < binary.rows; ++y) {
+        for (int x = 0; x < binary.cols; ++x) binary.at<std::uint8_t>(y, x) = (x + y) % 2 == 0 ? 0 : 255;
+    }
+    const auto binary_saved = slx::save_image(dir / "binary.pbm", binary);
+    const auto binary_loaded = slx::load_image(dir / "binary.pbm");
+    t.expect(binary_saved.has_value(), "exact binary pbm accepted");
+    t.expect(binary_loaded.has_value() && slxtest::identical(*binary_loaded, binary), "binary pbm pixels survive the file");
     const auto upper = slx::save_image(dir / "UPPER.PNG", lossy);
     t.expect(upper.has_value() && fs::exists(dir / "UPPER.PNG"), "uppercase extension accepted and file name preserved");
 

@@ -41,7 +41,9 @@ Entries can be supplied repeatedly and retain their order: `-t <text>`, `-tf <fi
 
 Options include `-bits <1..4>`, `-k <passphrase>`, `-kf <file>`, `-kdf <interactive|moderate|sensitive>`, `-ref <image>`, `-force`, `-noverify`, `-v`, and `-h`.
 
-Output formats must be lossless (`png`, `bmp`, `tiff`). Lossy formats (`jpg`, `webp`) are refused. Written payloads are read back and verified by default; `-noverify` disables verification.
+Output formats must preserve the image exactly: `png` and `tiff` support 8-bit and 16-bit gray, colour and alpha images; `bmp` supports 8-bit gray or colour; `ppm`/`pgm`/`pnm` support their matching 8-bit or 16-bit gray or colour images; `pbm` is accepted only for binary 8-bit grayscale. Lossy formats (`jpg`, `webp`) and depth or channel conversions are refused. Written payloads are read back and verified by default; `-noverify` disables verification.
+
+Directory extraction creates new files with owner-only permissions (`0600`). Replacing an existing regular file with `-force` preserves its permission bits.
 
 ## Text and Unicode
 

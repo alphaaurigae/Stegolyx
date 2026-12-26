@@ -61,6 +61,21 @@ private:
 
 [[nodiscard]] std::string last_error_message() { return std::error_code{errno, std::generic_category()}.message(); }
 
+[[nodiscard]] bool format_preserves(std::string_view extension, const cv::Mat& image) {
+    const int depth = image.depth();
+    const int channels = image.channels();
+    const bool integer = depth == CV_8U || depth == CV_16U;
+    const bool gray = channels == 1;
+    const bool color = channels == 3;
+    if (extension == ".png" || extension == ".tif" || extension == ".tiff") return integer && (gray || color || channels == 4);
+    if (extension == ".bmp") return depth == CV_8U && (gray || color);
+    if (extension == ".ppm") return integer && color;
+    if (extension == ".pgm") return integer && gray;
+    if (extension == ".pnm") return integer && (gray || color);
+    if (extension == ".pbm") return depth == CV_8U && gray && cv::countNonZero((image != 0) & (image != 255)) == 0;
+    return false;
+}
+
 }
 
 std::string lowercase_extension(const std::filesystem::path& path) {
@@ -88,6 +103,10 @@ Result<void> save_image(const std::filesystem::path& path, const cv::Mat& image)
     if (!is_lossless_extension(extension)) {
         return failf(Errc::Unsupported, "output format '{}' is lossy or unknown and would destroy the payload; use png, bmp or tiff",
                      extension.empty() ? std::string{"<none>"} : extension);
+    }
+    if (!format_preserves(extension, image)) {
+        return failf(Errc::Unsupported, "'{}' cannot store this {}-channel {}-bit image without loss; use png or tiff", extension, image.channels(),
+                     image.elemSize1() * 8U);
     }
 
     std::vector<int> compression_params;
