@@ -1,12 +1,16 @@
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -405,6 +409,31 @@ void test_file_helpers(Runner& t) {
     t.expect(slx::write_file(dir / "empty.bin", {}, false).has_value(), "write empty");
     const auto empty = slx::read_file(dir / "empty.bin");
     t.expect(empty.has_value() && empty->empty(), "read empty");
+    const fs::path input_pipe = dir / "input.pipe";
+    std::error_code remove_error;
+    fs::remove(input_pipe, remove_error);
+    const bool pipe_created = ::mkfifo(input_pipe.c_str(), 0600) == 0;
+    t.expect(pipe_created, "create input pipe");
+    if (pipe_created) {
+        bool pipe_written = false;
+        std::jthread writer([&] {
+            const int descriptor = ::open(input_pipe.c_str(), O_WRONLY | O_CLOEXEC);
+            if (descriptor < 0) return;
+            std::size_t offset = 0;
+            while (offset < data.size()) {
+                const ssize_t written = ::write(descriptor, data.data() + offset, data.size() - offset);
+                if (written < 0 && errno == EINTR) continue;
+                if (written <= 0) break;
+                offset += static_cast<std::size_t>(written);
+            }
+            pipe_written = offset == data.size();
+            if (::close(descriptor) != 0) pipe_written = false;
+        });
+        const auto piped = slx::read_file(input_pipe);
+        writer.join();
+        t.expect(piped.has_value() && *piped == data, "read input pipe without a seekable file size");
+        t.expect(pipe_written, "input pipe writer completed");
+    }
     t.expect(slx::write_file_no_follow(dir / "n.bin", data, false).has_value(), "no-follow write of a new file");
     struct stat private_file{};
     t.expect(::stat((dir / "n.bin").c_str(), &private_file) == 0 && (private_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) == 0600,

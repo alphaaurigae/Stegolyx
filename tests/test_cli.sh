@@ -149,6 +149,16 @@ ln -s ../keep.txt "$work/linked/a.txt"
 check "-force refuses to follow a symlink" fails "$bin" -d -i "$work/collide.png" -o "$work/linked" -force
 check "symlink target is untouched" test "$(cat "$work/keep.txt")" = "KEEP"
 
+echo "[input and output streams]"
+check "passphrase from a pipe" bash -c "'$bin' -d -i '$work/keyed.png' -o '$work/piped.txt' -kf <(printf 'pass phrase')"
+check "directory as input is refused" fails "$bin" -mode binary -i "$work/cover.ppm" -f "$work" -o "$work/dir.png"
+check_diagnostic "directory as input reports cleanly" bash -c "'$bin' -mode binary -i '$work/cover.ppm' -f '$work' -o '$work/dir.png' 2>&1 | grep -q 'is a directory'"
+check "stdout write failure in extraction mode" fails bash -c "'$bin' -d -i '$work/keyed.png' -k 'pass phrase' > /dev/full"
+check "stdout write failure in info mode" fails bash -c "'$bin' -mode info -i '$work/cover.ppm' > /dev/full"
+check "stdout write failure in analyze mode" fails bash -c "'$bin' -mode analyze -i '$work/cover.ppm' > /dev/full"
+: > "$work/empty.bin"
+check_diagnostic "empty image entry reports cleanly" bash -c "'$bin' -mode image -i '$work/cover.ppm' -fg '$work/empty.bin' -o '$work/e.png' 2>&1 | grep -q 'not a decodable image'"
+
 echo "[analysis]"
 analysis_cover="$repo_root/input/1010maverick.png"
 check_diagnostic "analysis fixture embeds from input/1010maverick.png" "$bin" -mode text -method lsb -i "$analysis_cover" -t "analysis fixture" -o "$work/analysis-stego.png"

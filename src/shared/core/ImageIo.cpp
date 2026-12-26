@@ -4,10 +4,12 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <ios>
-#include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -21,6 +23,8 @@
 namespace slx {
 
 namespace {
+
+constexpr std::size_t read_chunk_bytes = std::size_t{1} << 16U;
 
 constexpr std::array<std::string_view, 8> lossless_extensions{".png", ".bmp", ".tif", ".tiff", ".ppm", ".pgm", ".pnm", ".pbm"};
 
@@ -130,15 +134,24 @@ Result<void> save_image(const std::filesystem::path& path, const cv::Mat& image)
 }
 
 Result<Bytes> read_file(const std::filesystem::path& path) {
-    std::ifstream in{path, std::ios::binary | std::ios::ate};
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) return failf(Errc::Io, "'{}' is a directory", path.string());
+    std::ifstream in{path, std::ios::binary};
     if (!in) return failf(Errc::Io, "cannot open '{}'", path.string());
-    const std::streamoff size = in.tellg();
-    if (size < 0 || static_cast<std::uintmax_t>(size) > std::numeric_limits<std::size_t>::max() / 2U) {
-        return failf(Errc::Io, "cannot determine size of '{}'", path.string());
+
+    Bytes data;
+    const auto hint = std::filesystem::file_size(path, ec);
+    if (!ec && hint <= static_cast<std::uintmax_t>(data.max_size())) data.reserve(static_cast<std::size_t>(hint));
+
+    std::array<char, read_chunk_bytes> chunk{};
+    while (in) {
+        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const auto got = static_cast<std::size_t>(in.gcount());
+        if (got > data.max_size() - data.size()) return failf(Errc::Io, "'{}' exceeds the maximum supported input size", path.string());
+        const ByteView block{reinterpret_cast<const std::uint8_t*>(chunk.data()), got};
+        data.insert(data.end(), block.begin(), block.end());
     }
-    in.seekg(0, std::ios::beg);
-    Bytes data(static_cast<std::size_t>(size));
-    if (!data.empty() && !in.read(reinterpret_cast<char*>(data.data()), size)) return failf(Errc::Io, "cannot read '{}'", path.string());
+    if (!in.eof()) return failf(Errc::Io, "cannot read '{}'", path.string());
     return data;
 }
 

@@ -190,7 +190,7 @@ struct Options {
                 auto data = read_file(source.value);
                 if (!data) return std::unexpected{std::move(data.error())};
                 if (source.kind == SourceKind::ImageFile) {
-                    const cv::Mat probe = cv::imdecode(*data, cv::IMREAD_UNCHANGED);
+                    const cv::Mat probe = data->empty() ? cv::Mat{} : cv::imdecode(*data, cv::IMREAD_UNCHANGED);
                     if (probe.empty()) return failf(Errc::Image, "'{}' is not a decodable image; use -f to embed it as a binary file", source.value);
                 }
                 entry.type = entry_type_for(source.kind);
@@ -222,6 +222,7 @@ struct Options {
         const Bytes& data = container.entries.front().data;
         out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
         out.flush();
+        if (!out) return fail(Errc::Io, "cannot write to standard output");
         return {};
     }
 
@@ -524,24 +525,31 @@ template <class Check>
 }
 
 int run(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
+    const auto finish = [&](int status) {
+        out.flush();
+        if (status == 0 && !out) err << "Error: cannot write to standard output\n";
+        err.flush();
+        return out.good() && err.good() ? status : 1;
+    };
+
     try {
         auto parsed = parse_arguments(args);
         if (!parsed) {
             err << "Error: " << parsed.error().message << '\n';
-            return 1;
+            return finish(1);
         }
         Options options = std::move(*parsed);
         if (options.help || args.empty()) {
             out << usage_text;
-            return options.help ? 0 : 1;
+            return finish(options.help ? 0 : 1);
         }
         if (options.input.empty()) {
             err << "Error: Input file not specified. Use -i <input_file>.\n";
-            return 1;
+            return finish(1);
         }
         if (auto key = resolve_passphrase(options); !key) {
             err << "Error: " << key.error().message << '\n';
-            return 1;
+            return finish(1);
         }
 
         Result<void> result;
@@ -552,12 +560,12 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
 
         if (!result) {
             err << "Error: " << result.error().message << '\n';
-            return 1;
+            return finish(1);
         }
-        return 0;
+        return finish(0);
     } catch (const std::exception& e) {
         err << "Error: " << e.what() << '\n';
-        return 1;
+        return finish(1);
     }
 }
 
