@@ -11,7 +11,7 @@ namespace slx {
 
 namespace {
 
-constexpr int max_iterations = 500;
+constexpr int max_iterations = 5000;
 constexpr double epsilon = 1e-15;
 constexpr double tiny = 1e-300;
 

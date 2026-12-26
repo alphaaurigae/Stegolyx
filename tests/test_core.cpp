@@ -250,6 +250,7 @@ void test_statistics(Runner& t) {
     t.expect(std::fabs(slx::chi_square_survival(4.605170185988092, 2) - 0.1) < 1e-9, "chi2 survival df=2");
     t.expect(std::fabs(slx::chi_square_survival(124.34, 100) - 0.05) < 2e-4, "chi2 survival df=100");
     t.expect(slx::chi_square_survival(0.0, 7) == 1.0, "chi2 survival at zero");
+    t.expect(std::fabs(slx::chi_square_survival(32767.0, 32767) - 0.4989610716) < 1e-8, "chi2 survival converges for 16-bit dof");
     t.expect(std::isnan(slx::chi_square_survival(1.0, 0)), "chi2 survival df=0 is NaN");
 }
 

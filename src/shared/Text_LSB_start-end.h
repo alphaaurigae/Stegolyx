@@ -75,14 +75,14 @@ inline slx::Result<std::string> extractTextLSB(const cv::Mat &image) {
     BitReader reader{*carrier};
 
     for (const std::uint8_t markerChar : startMarker) {
-        const auto currentChar = reader.readByte();
+        auto currentChar = reader.readByte();
         if (!currentChar) return std::unexpected{std::move(currentChar.error())};
         if (*currentChar != markerChar) return slx::fail(slx::Errc::Format, "Start marker mismatch.");
     }
 
     std::uint32_t textLength = 0;
     for (std::size_t i = 0; i < lengthBytes; ++i) {
-        const auto currentChar = reader.readByte();
+        auto currentChar = reader.readByte();
         if (!currentChar) return std::unexpected{std::move(currentChar.error())};
         textLength = (textLength << 8U) | *currentChar;
     }
@@ -94,13 +94,13 @@ inline slx::Result<std::string> extractTextLSB(const cv::Mat &image) {
     std::string decodedText;
     decodedText.reserve(textLength);
     for (std::uint32_t i = 0; i < textLength; ++i) {
-        const auto currentChar = reader.readByte();
+        auto currentChar = reader.readByte();
         if (!currentChar) return std::unexpected{std::move(currentChar.error())};
         decodedText.push_back(static_cast<char>(*currentChar));
     }
 
     for (const std::uint8_t markerChar : endMarker) {
-        const auto currentChar = reader.readByte();
+        auto currentChar = reader.readByte();
         if (!currentChar) return std::unexpected{std::move(currentChar.error())};
         if (*currentChar != markerChar) return slx::fail(slx::Errc::Format, "End marker mismatch.");
     }
