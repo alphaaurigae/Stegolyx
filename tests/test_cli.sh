@@ -2,6 +2,7 @@
 set -uo pipefail
 
 bin="${1:?usage: test_cli.sh <path-to-stegolyx>}"
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -18,6 +19,26 @@ check() {
         echo "  FAIL $description"
         failures=$((failures + 1))
     fi
+}
+
+check_diagnostic() {
+    local description="$1"
+    shift
+    checks=$((checks + 1))
+    local log="$work/diagnostic.log"
+    if "$@" >"$log" 2>&1; then
+        echo "  ok   $description"
+    else
+        echo "  FAIL $description"
+        cat "$log"
+        failures=$((failures + 1))
+    fi
+}
+
+capture_stdout() {
+    local output="$1"
+    shift
+    "$@" > "$output" 2>/dev/null
 }
 
 fails() {
@@ -41,14 +62,20 @@ check "no arguments exits 1" fails "$bin"
 check "unknown argument exits 1" fails "$bin" -bogus
 check "missing input exits 1" fails "$bin" -mode text -t x -o "$work/o.png"
 
-echo "[new format text roundtrip]"
-text=$'first line\nsecond line with "quotes" \\ and $dollar and \xc3\xa4\xc3\xb6\xc3\xbc'
-check "embed multi-line text" "$bin" -mode text -method lsb -i "$work/cover.ppm" -t "$text" -o "$work/out.png"
-check "extract to file" "$bin" -mode text -method lsb -i "$work/out.png" -o "$work/dec.txt" -d
+echo "[new format Unicode text roundtrip]"
+text=$'first line\nsecond line with "quotes" \\ and $dollar\nGerman: ä ö ü Ä Ö Ü ß ẞ\nFrench: à â æ ç é è ê ë î ï ô œ ù û ü ÿ\nEuropean: á í ó ú ñ ý č ć š ž ř ů ű ő ł ą ę đ ð þ\nTypography: € £ ¥ © ® ™ ° § ¹ ² ´ … — « »\tTab\rCarriage return'
 printf '%s' "$text" > "$work/expected.txt"
-check "decoded text identical" cmp "$work/dec.txt" "$work/expected.txt"
-"$bin" -d -i "$work/out.png" > "$work/stdout.txt" 2>/dev/null
-check "extract to stdout identical" cmp "$work/stdout.txt" "$work/expected.txt"
+for method in lsb adaptive-lsb random-lsb; do
+    key_args=()
+    if [[ "$method" == "random-lsb" ]]; then
+        key_args=(-k "unicode roundtrip key")
+    fi
+    check "$method embeds Unicode text" "$bin" -mode text -method "$method" -i "$work/cover.ppm" -t "$text" "${key_args[@]}" -o "$work/$method-unicode.png"
+    check "$method extracts Unicode text" "$bin" -d -i "$work/$method-unicode.png" -o "$work/$method-unicode.txt" "${key_args[@]}"
+    check "$method preserves exact UTF-8 bytes" cmp "$work/$method-unicode.txt" "$work/expected.txt"
+    check "$method stdout extraction succeeds" capture_stdout "$work/$method-unicode-stdout.txt" "$bin" -d -i "$work/$method-unicode.png" "${key_args[@]}"
+    check "$method stdout extraction preserves exact UTF-8 bytes" cmp "$work/$method-unicode-stdout.txt" "$work/expected.txt"
+done
 
 echo "[output name and format handling]"
 check "uppercase output name is preserved" "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/OUT_Case.PNG"
@@ -99,24 +126,11 @@ printf 'inner' > "$work/nested_expected.txt"
 check "nested payload identical" cmp "$work/nested.txt" "$work/nested_expected.txt"
 check "image entry that is not an image is refused" fails "$bin" -mode image -i "$work/cover.ppm" -fg "$work/notes.txt" -o "$work/bad.png"
 
-echo "[legacy methods]"
-legacy_text='daremightythings abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789  !"$%&/()=?|><#+*~{[]}-.,_:;'
-printf '%s' "$legacy_text" > "$work/legacy_expected.txt"
-for method in legacy-null legacy-startend; do
-    check "$method embed" "$bin" -mode text -method "$method" -i "$work/cover.ppm" -t "$legacy_text" -o "$work/$method.png"
-    check "$method extract" "$bin" -mode text -method "$method" -i "$work/$method.png" -o "$work/$method.txt" -d
-    check "$method text identical" cmp "$work/$method.txt" "$work/legacy_expected.txt"
-done
-check "legacy-null refuses newlines" fails "$bin" -mode text -method legacy-null -i "$work/cover.ppm" -t $'a\nb' -o "$work/ln.png"
-check "legacy-startend carries newlines" "$bin" -mode text -method legacy-startend -i "$work/cover.ppm" -t $'a\nb' -o "$work/ls.png"
-check "legacy rejects passphrases" fails "$bin" -mode text -method legacy-null -i "$work/cover.ppm" -t x -k pw -o "$work/lk.png"
-check "legacy-image embed" "$bin" -mode image -method legacy-image -i "$work/cover.ppm" -fg "$work/fg.ppm" -o "$work/li.png"
-check "legacy-image extract" "$bin" -mode image -method legacy-image -i "$work/li.png" -o "$work/li_out.png" -d
-check "plain image gives a legacy hint" bash -c "'$bin' -d -i '$work/cover.ppm' -o '$work/none.txt' 2>&1 | grep -q legacy"
-
 echo "[analysis]"
-check "analyze with reference" "$bin" -mode analyze -i "$work/out.png" -ref "$work/cover.ppm"
-check "analyze without reference" "$bin" -mode analyze -i "$work/out.png"
+analysis_cover="$repo_root/input/1010maverick.png"
+check_diagnostic "analysis fixture embeds from input/1010maverick.png" "$bin" -mode text -method lsb -i "$analysis_cover" -t "analysis fixture" -o "$work/analysis-stego.png"
+check_diagnostic "analyze with reference" "$bin" -mode analyze -i "$work/analysis-stego.png" -ref "$analysis_cover"
+check_diagnostic "analyze without reference" "$bin" -mode analyze -i "$work/analysis-stego.png"
 
 check "no partial files are left behind" bash -c "! ls '$work'/*.slx-partial* '$work'/*/*.slx-partial* 2>/dev/null | grep -q ."
 

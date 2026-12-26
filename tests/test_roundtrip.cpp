@@ -1,7 +1,9 @@
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
@@ -89,6 +91,45 @@ void test_matrix(Runner& t) {
                 }
             }
         }
+    }
+}
+
+
+void test_unicode_text_roundtrip(Runner& t) {
+    const std::string text =
+        "English: The quick brown fox.\n"
+        "German: ä ö ü Ä Ö Ü ß ẞ\n"
+        "French: à â æ ç é è ê ë î ï ô œ ù û ü ÿ À Â Æ Ç É È Ê Ë Î Ï Ô Œ Ù Û Ü Ÿ\n"
+        "European: á í ó ú ñ ý č ć š ž ř ů ű ő ł ą ę đ ð þ\n"
+        "Typography: € £ ¥ ¢ ¤ © ® ™ ℠ ° § ¶ ± × ÷ µ ⁰¹²³⁴⁵⁶⁷⁸⁹ ₀₁₂₃₄₅₆₇₈₉ ¼ ½ ¾ † ‡ ‰ ‱ « » ‹ › „ “ ” ‘ ’ ‚ ‐ ‑ ‒ – — ― … · • ‣ ´ ¨ ¸ ˆ ˇ ˘ ˚ ˜ ¯ ˙ ˝ ˛ ª º ¡ ¿ № ℃ ℉ ℗ ⁄ ⁺ ⁻ ⁼ ⁽ ⁾ ₊ ₋ ₌ ₍ ₎\n"
+        "Whitespace:\tTab\rCarriage return\nLine feed";
+
+    slx::Bytes text_bytes;
+    text_bytes.reserve(text.size());
+    for (const char value : text) {
+        text_bytes.push_back(static_cast<std::uint8_t>(static_cast<unsigned char>(value)));
+    }
+
+    slx::Container container;
+    container.entries.push_back({slx::EntryType::Text, "unicode.txt", std::move(text_bytes)});
+
+    const cv::Mat cover = slxtest::make_image(160, 160, 3, CV_8U, 29);
+    for (const slx::Algorithm algorithm : {slx::Algorithm::Lsb, slx::Algorithm::AdaptiveLsb, slx::Algorithm::RandomLsb}) {
+        slx::EmbedOptions embed_options;
+        embed_options.algorithm = algorithm;
+        embed_options.planes = 2;
+        if (algorithm == slx::Algorithm::RandomLsb) embed_options.passphrase = "unicode-roundtrip";
+
+        cv::Mat stego = cover.clone();
+        const auto embedded = slx::embed(stego, container, embed_options);
+        t.expect(embedded.has_value(), std::format("{} embeds Unicode text", slx::to_string(algorithm)));
+        if (!embedded) continue;
+
+        slx::ExtractOptions extract_options;
+        extract_options.passphrase = embed_options.passphrase;
+        const auto extracted = slx::extract(stego, extract_options);
+        t.expect(extracted.has_value() && *extracted == container,
+                 std::format("{} preserves UTF-8 bytes and whitespace", slx::to_string(algorithm)));
     }
 }
 
@@ -398,8 +439,9 @@ void test_fuzz_extract(Runner& t) {
     }
 }
 
-constexpr std::array<slxtest::TestCase, 10> cases{{
+constexpr std::array<slxtest::TestCase, 11> cases{{
     {"matrix", test_matrix},
+    {"unicode_text_roundtrip", test_unicode_text_roundtrip},
     {"capacity_boundaries", test_capacity_boundaries},
     {"keys_and_corruption", test_keys_and_corruption},
     {"determinism", test_determinism},

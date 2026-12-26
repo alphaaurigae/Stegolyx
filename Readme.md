@@ -62,7 +62,7 @@ Output formats must be lossless (`png`, `bmp`, `tiff`). Lossy formats (`jpg`, `w
 ctest --test-dir build --output-on-failure
 ```
 
-Runs unit, round-trip, legacy and CLI integration tests.
+Runs core unit tests, Unicode obfuscation tests, round-trip tests for all current embedding algorithms, and CLI integration tests.
 
 ## Documentation
 
