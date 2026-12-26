@@ -114,7 +114,10 @@ struct Options {
         else if (arg == "-f" && has_value) options.sources.push_back({SourceKind::BinaryFile, value()});
         else if (arg == "-d") options.extract = true;
         else if (arg == "-method" && has_value) options.method = value();
-        else if (arg == "-k" && has_value) options.passphrase = value();
+        else if (arg == "-k" && has_value) {
+            options.passphrase = value();
+            if (options.passphrase.empty()) return fail(Errc::Key, "-k needs a non-empty passphrase");
+        }
         else if (arg == "-kf" && has_value) options.key_file = fs::path{value()};
         else if (arg == "-ref" && has_value) options.reference = value();
         else if (arg == "-kdf" && has_value) {
@@ -424,9 +427,17 @@ template <class Check>
     return {};
 }
 
-[[nodiscard]] Result<void> run_extract(const Options& options, std::ostream& out) {
+[[nodiscard]] bool passphrase_is_ignored(const cv::Mat& stego, const Options& options) {
+    if (options.passphrase.empty()) return false;
+    if (is_legacy(options.method)) return true;
+    const auto header = read_header(stego);
+    return header && !header->keyed();
+}
+
+[[nodiscard]] Result<void> run_extract(const Options& options, std::ostream& out, std::ostream& err) {
     auto stego = load_image(options.input);
     if (!stego) return std::unexpected{std::move(stego.error())};
+    if (passphrase_is_ignored(*stego, options)) err << "Warning: passphrase ignored; this payload is neither encrypted nor authenticated\n";
 
     if (options.method == "legacy-image") {
         if (options.output.empty()) return fail(Errc::Argument, "Output file not specified. Use -o <output_file>.");
@@ -534,7 +545,7 @@ int run(std::span<const std::string_view> args, std::ostream& out, std::ostream&
         Result<void> result;
         if (options.mode == "info") result = run_info(options, out);
         else if (options.mode == "analyze") result = run_analyze(options, out);
-        else if (options.extract) result = run_extract(options, out);
+        else if (options.extract) result = run_extract(options, out, err);
         else result = run_embed(options, out);
 
         if (!result) {

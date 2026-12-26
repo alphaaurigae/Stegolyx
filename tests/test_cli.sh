@@ -114,6 +114,11 @@ check "random-lsb without passphrase fails" fails "$bin" -mode text -method rand
 check "random-lsb with passphrase" "$bin" -mode text -method random-lsb -i "$work/cover.ppm" -t "scattered" -k pw -o "$work/r.png"
 check "random-lsb extract" "$bin" -d -i "$work/r.png" -o "$work/r.txt" -k pw
 
+check "empty -k is refused" fails "$bin" -mode text -i "$work/cover.ppm" -t secret -k "" -o "$work/emptykey.png"
+check "no output after empty -k" test ! -e "$work/emptykey.png"
+check "unkeyed payload plus passphrase warns" bash -c "'$bin' -d -i '$work/b2.png' -o '$work/warned.out' -k pw 2>&1 | grep -q Warning"
+check "keyed payload does not warn" bash -c "! '$bin' -d -i '$work/keyed.png' -o '$work/quiet.out' -k 'pass phrase' 2>&1 | grep -q Warning"
+
 echo "[multiple entries, nesting and directory extraction]"
 "$bin" -mode text -i "$work/inner_cover.ppm" -t inner -o "$work/inner.png" >/dev/null 2>&1
 printf 'notes' > "$work/notes.txt"
