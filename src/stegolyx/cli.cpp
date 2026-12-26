@@ -1,6 +1,7 @@
 #include "cli.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
@@ -11,6 +12,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
+#include <sys/stat.h>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
@@ -276,32 +279,64 @@ struct Options {
     return {};
 }
 
-[[nodiscard]] fs::path partial_path(const fs::path& target) {
-    fs::path partial = target;
-    partial.replace_filename(target.stem().string() + ".slx-partial" + target.extension().string());
-    return partial;
+class PartialFile {
+public:
+    PartialFile(fs::path directory, const fs::path& name) : directory_{std::move(directory)}, file_{directory_ / name} {}
+    PartialFile(const PartialFile&) = delete;
+    PartialFile& operator=(const PartialFile&) = delete;
+    PartialFile(PartialFile&&) = delete;
+    PartialFile& operator=(PartialFile&&) = delete;
+    ~PartialFile() {
+        std::error_code ignored;
+        fs::remove(file_, ignored);
+        fs::remove(directory_, ignored);
+    }
+
+    [[nodiscard]] const fs::path& path() const noexcept { return file_; }
+
+private:
+    fs::path directory_;
+    fs::path file_;
+};
+
+[[nodiscard]] Result<fs::path> make_private_directory(const fs::path& target) {
+    std::string pattern = (target.parent_path() / ".slx-partial.XXXXXX").string();
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        const std::error_code ec{errno, std::generic_category()};
+        return failf(Errc::Io, "cannot create a temporary directory for '{}': {}", target.string(), ec.message());
+    }
+    return fs::path{std::move(pattern)};
 }
 
 template <class Check>
 [[nodiscard]] Result<void> save_verified(const cv::Mat& image, const fs::path& target, bool verify, Check&& check) {
-    const fs::path partial = partial_path(target);
-    std::error_code ignored;
-    if (auto saved = save_image(partial, image); !saved) {
-        fs::remove(partial, ignored);
-        return saved;
-    }
-    if (verify) {
-        if (auto checked = check(partial); !checked) {
-            fs::remove(partial, ignored);
-            return checked;
+    struct stat existing{};
+    mode_t existing_mode = 0;
+    bool preserve_existing_mode = false;
+    if (::lstat(target.c_str(), &existing) == 0) {
+        if (S_ISREG(existing.st_mode)) {
+            existing_mode = existing.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO);
+            preserve_existing_mode = true;
         }
+    } else if (errno != ENOENT) {
+        const std::error_code error{errno, std::generic_category()};
+        return failf(Errc::Io, "cannot inspect existing output '{}': {}", target.string(), error.message());
+    }
+
+    auto directory = make_private_directory(target);
+    if (!directory) return std::unexpected{std::move(directory.error())};
+    const PartialFile partial{std::move(*directory), target.filename()};
+    if (auto saved = save_image(partial.path(), image); !saved) return saved;
+    if (verify) {
+        if (auto checked = check(partial.path()); !checked) return checked;
+    }
+    if (preserve_existing_mode && ::chmod(partial.path().c_str(), existing_mode) != 0) {
+        const std::error_code error{errno, std::generic_category()};
+        return failf(Errc::Io, "cannot preserve permissions for '{}': {}", target.string(), error.message());
     }
     std::error_code ec;
-    fs::rename(partial, target, ec);
-    if (ec) {
-        fs::remove(partial, ignored);
-        return failf(Errc::Io, "cannot move the result to '{}': {}", target.string(), ec.message());
-    }
+    fs::rename(partial.path(), target, ec);
+    if (ec) return failf(Errc::Io, "cannot move the result to '{}': {}", target.string(), ec.message());
     return {};
 }
 

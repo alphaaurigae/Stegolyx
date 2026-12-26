@@ -80,6 +80,10 @@ done
 echo "[output name and format handling]"
 check "uppercase output name is preserved" "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/OUT_Case.PNG"
 check "file with uppercase name exists" test -f "$work/OUT_Case.PNG"
+check "create output for permission-preservation test" "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/restricted.png"
+chmod 600 "$work/restricted.png"
+check "overwrite preserves existing output permissions" "$bin" -mode text -i "$work/cover.ppm" -t y -o "$work/restricted.png"
+check "restricted output mode remains unchanged" test "$(stat -c '%a' "$work/restricted.png")" = 600
 check "jpg output is refused" fails "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/o.jpg"
 check "no jpg file was written" test ! -e "$work/o.jpg"
 check "missing extension is refused" fails "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/noext"
@@ -132,7 +136,14 @@ check_diagnostic "analysis fixture embeds from input/1010maverick.png" "$bin" -m
 check_diagnostic "analyze with reference" "$bin" -mode analyze -i "$work/analysis-stego.png" -ref "$analysis_cover"
 check_diagnostic "analyze without reference" "$bin" -mode analyze -i "$work/analysis-stego.png"
 
-check "no partial files are left behind" bash -c "! ls '$work'/*.slx-partial* '$work'/*/*.slx-partial* 2>/dev/null | grep -q ."
+printf 'untouched' > "$work/victim.txt"
+ln -s victim.txt "$work/planted.slx-partial.png"
+check "embed next to a planted symlink succeeds" "$bin" -mode text -i "$work/cover.ppm" -t x -o "$work/planted.png"
+check "planted symlink target is untouched" test "$(cat "$work/victim.txt")" = "untouched"
+check "output is a regular file" bash -c "test -f '$work/planted.png' && test ! -L '$work/planted.png'"
+rm -f -- "$work/planted.slx-partial.png"
+
+check "no partial files are left behind" bash -c "! find '$work' -name '*slx-partial*' | grep -q ."
 
 echo
 echo "$checks checks, $failures failed"
