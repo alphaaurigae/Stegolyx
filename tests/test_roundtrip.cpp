@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/stat.h>
+
 #include <opencv2/imgcodecs.hpp>
 
 #include "TestSupport.h"
@@ -362,6 +364,32 @@ void test_file_helpers(Runner& t) {
     t.expect(slx::write_file(dir / "empty.bin", {}, false).has_value(), "write empty");
     const auto empty = slx::read_file(dir / "empty.bin");
     t.expect(empty.has_value() && empty->empty(), "read empty");
+    t.expect(slx::write_file_no_follow(dir / "n.bin", data, false).has_value(), "no-follow write of a new file");
+    struct stat private_file{};
+    t.expect(::stat((dir / "n.bin").c_str(), &private_file) == 0 && (private_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) == 0600,
+             "new extracted file has private permissions");
+    t.expect(!slx::write_file_no_follow(dir / "n.bin", data, false).has_value(), "no-follow write refuses to overwrite");
+    fs::permissions(dir / "n.bin", fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read, fs::perm_options::replace);
+    t.expect(slx::write_file_no_follow(dir / "n.bin", data, true).has_value(), "no-follow overwrite when allowed");
+    struct stat preserved_file{};
+    t.expect(::stat((dir / "n.bin").c_str(), &preserved_file) == 0 && (preserved_file.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) == 0640,
+             "overwrite preserves existing file permissions");
+    fs::create_symlink("a.bin", dir / "link.bin");
+    t.expect(!slx::write_file_no_follow(dir / "link.bin", {}, true).has_value(), "no-follow write refuses a symlink");
+    const auto linked = slx::read_file(dir / "a.bin");
+    t.expect(linked.has_value() && *linked == data, "symlink target unchanged");
+    t.expect(slx::write_file(dir / "victim.bin", data, false).has_value(), "write hard-link victim");
+    fs::create_hard_link(dir / "victim.bin", dir / "hardlink.bin");
+    const slx::Bytes replacement = slxtest::random_bytes(300, 9);
+    t.expect(slx::write_file_no_follow(dir / "hardlink.bin", replacement, true).has_value(), "atomic overwrite of hard link succeeds");
+    const auto victim = slx::read_file(dir / "victim.bin");
+    const auto hardlink = slx::read_file(dir / "hardlink.bin");
+    t.expect(victim.has_value() && *victim == data, "hard-link target remains unchanged");
+    t.expect(hardlink.has_value() && *hardlink == replacement, "overwritten path contains replacement data");
+    const fs::path fifo = dir / "fifo.bin";
+    t.expect(::mkfifo(fifo.c_str(), 0600) == 0, "create FIFO for extraction test");
+    t.expect(!slx::write_file_no_follow(fifo, data, true).has_value(), "no-follow write refuses a FIFO");
+    t.expect(fs::is_fifo(fifo), "FIFO remains unchanged");
     fs::remove_all(dir);
 }
 

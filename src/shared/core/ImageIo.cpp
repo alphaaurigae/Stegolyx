@@ -3,9 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
 #include <fstream>
 #include <ios>
 #include <limits>
+#include <string>
+#include <system_error>
+#include <utility>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -14,6 +23,43 @@ namespace slx {
 namespace {
 
 constexpr std::array<std::string_view, 8> lossless_extensions{".png", ".bmp", ".tif", ".tiff", ".ppm", ".pgm", ".pnm", ".pbm"};
+
+class FileDescriptor {
+public:
+    explicit FileDescriptor(int fd) noexcept : fd_{fd} {}
+    FileDescriptor(const FileDescriptor&) = delete;
+    FileDescriptor& operator=(const FileDescriptor&) = delete;
+    FileDescriptor(FileDescriptor&&) = delete;
+    FileDescriptor& operator=(FileDescriptor&&) = delete;
+    ~FileDescriptor() {
+        if (fd_ >= 0) ::close(fd_);
+    }
+
+    [[nodiscard]] int get() const noexcept { return fd_; }
+    [[nodiscard]] bool close() noexcept { return ::close(std::exchange(fd_, -1)) == 0; }
+
+private:
+    int fd_;
+};
+
+class TemporaryPath {
+public:
+    explicit TemporaryPath(std::string path) : path_{std::move(path)} {}
+    TemporaryPath(const TemporaryPath&) = delete;
+    TemporaryPath& operator=(const TemporaryPath&) = delete;
+    TemporaryPath(TemporaryPath&&) = delete;
+    TemporaryPath& operator=(TemporaryPath&&) = delete;
+    ~TemporaryPath() {
+        if (!path_.empty()) ::unlink(path_.c_str());
+    }
+
+    [[nodiscard]] const char* c_str() const noexcept { return path_.c_str(); }
+
+private:
+    std::string path_;
+};
+
+[[nodiscard]] std::string last_error_message() { return std::error_code{errno, std::generic_category()}.message(); }
 
 }
 
@@ -84,6 +130,45 @@ Result<void> write_file(const std::filesystem::path& path, ByteView data, bool a
     out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     out.close();
     if (!out) return failf(Errc::Io, "cannot write output file '{}'", path.string());
+    return {};
+}
+
+Result<void> write_file_no_follow(const std::filesystem::path& path, ByteView data, bool allow_overwrite) {
+    mode_t existing_mode = 0;
+    bool preserve_mode = false;
+    struct stat existing{};
+    if (::lstat(path.c_str(), &existing) == 0) {
+        if (!S_ISREG(existing.st_mode)) return failf(Errc::Io, "refusing to write non-regular output file '{}'", path.string());
+        if (!allow_overwrite) return failf(Errc::Io, "output file '{}' already exists", path.string());
+        existing_mode = existing.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO);
+        preserve_mode = true;
+    } else if (errno != ENOENT) {
+        return failf(Errc::Io, "cannot inspect output file '{}': {}", path.string(), last_error_message());
+    }
+
+    const std::filesystem::path parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path{"."};
+    std::string pattern = (parent / ".slx-extract.XXXXXX").string();
+    const int descriptor = ::mkstemp(pattern.data());
+    if (descriptor < 0) return failf(Errc::Io, "cannot create temporary output for '{}': {}", path.string(), last_error_message());
+    const TemporaryPath temporary{std::move(pattern)};
+    FileDescriptor file{descriptor};
+    const int descriptor_flags = ::fcntl(file.get(), F_GETFD);
+    if (descriptor_flags < 0 || ::fcntl(file.get(), F_SETFD, descriptor_flags | FD_CLOEXEC) != 0) {
+        return failf(Errc::Io, "cannot secure temporary output for '{}': {}", path.string(), last_error_message());
+    }
+    while (!data.empty()) {
+        const ssize_t written = ::write(file.get(), data.data(), data.size());
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return failf(Errc::Io, "cannot write output file '{}': {}", path.string(), last_error_message());
+        data = data.subspan(static_cast<std::size_t>(written));
+    }
+    if (preserve_mode && ::fchmod(file.get(), existing_mode) != 0) {
+        return failf(Errc::Io, "cannot preserve permissions for '{}': {}", path.string(), last_error_message());
+    }
+    if (!file.close()) return failf(Errc::Io, "cannot write output file '{}': {}", path.string(), last_error_message());
+
+    const int committed = allow_overwrite ? ::rename(temporary.c_str(), path.c_str()) : ::link(temporary.c_str(), path.c_str());
+    if (committed != 0) return failf(Errc::Io, "cannot commit output file '{}': {}", path.string(), last_error_message());
     return {};
 }
 

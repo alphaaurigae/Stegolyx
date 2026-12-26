@@ -135,6 +135,20 @@ printf 'inner' > "$work/nested_expected.txt"
 check "nested payload identical" cmp "$work/nested.txt" "$work/nested_expected.txt"
 check "image entry that is not an image is refused" fails "$bin" -mode image -i "$work/cover.ppm" -fg "$work/notes.txt" -o "$work/bad.png"
 
+echo "[untrusted entry names]"
+mkdir -p "$work/c1" "$work/c2" "$work/linked"
+printf 'FIRST' > "$work/c1/a_2.txt"
+printf 'SECOND' > "$work/c1/a.txt"
+printf 'THIRD' > "$work/c2/a.txt"
+check "embed colliding names" "$bin" -mode binary -i "$work/cover.ppm" -f "$work/c1/a_2.txt" -f "$work/c1/a.txt" -f "$work/c2/a.txt" -o "$work/collide.png"
+check "extract colliding names with -force" "$bin" -d -i "$work/collide.png" -o "$work/collide_out" -force
+check "first colliding entry survives" cmp "$work/collide_out/a_2.txt" "$work/c1/a_2.txt"
+check "third colliding entry gets a unique name" cmp "$work/collide_out/a_2_1.txt" "$work/c2/a.txt"
+printf 'KEEP' > "$work/keep.txt"
+ln -s ../keep.txt "$work/linked/a.txt"
+check "-force refuses to follow a symlink" fails "$bin" -d -i "$work/collide.png" -o "$work/linked" -force
+check "symlink target is untouched" test "$(cat "$work/keep.txt")" = "KEEP"
+
 echo "[analysis]"
 analysis_cover="$repo_root/input/1010maverick.png"
 check_diagnostic "analysis fixture embeds from input/1010maverick.png" "$bin" -mode text -method lsb -i "$analysis_cover" -t "analysis fixture" -o "$work/analysis-stego.png"
@@ -148,7 +162,7 @@ check "planted symlink target is untouched" test "$(cat "$work/victim.txt")" = "
 check "output is a regular file" bash -c "test -f '$work/planted.png' && test ! -L '$work/planted.png'"
 rm -f -- "$work/planted.slx-partial.png"
 
-check "no partial files are left behind" bash -c "! find '$work' -name '*slx-partial*' | grep -q ."
+check "no partial files are left behind" bash -c "! find '$work' \( -name '*slx-partial*' -o -name '.slx-extract.*' \) | grep -q ."
 
 echo
 echo "$checks checks, $failures failed"

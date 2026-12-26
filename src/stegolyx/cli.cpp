@@ -242,11 +242,13 @@ struct Options {
         std::string name = safe_file_name(entry, index);
         if (!used.insert(name).second) {
             const fs::path p{name};
-            name = std::format("{}_{}{}", p.stem().string(), index, p.extension().string());
-            used.insert(name);
+            const std::string stem = p.stem().string();
+            const std::string extension = p.extension().string();
+            name = std::format("{}_{}{}", stem, index, extension);
+            for (std::size_t attempt = 1; !used.insert(name).second; ++attempt) name = std::format("{}_{}_{}{}", stem, index, attempt, extension);
         }
         const fs::path target = options.output / name;
-        if (auto written = write_file(target, entry.data, options.force); !written) {
+        if (auto written = write_file_no_follow(target, entry.data, options.force); !written) {
             return fail(Errc::Io, written.error().message + (options.force ? "" : " (use -force to overwrite)"));
         }
         out << saved_label(entry.type) << " saved to " << target.string() << '\n';
